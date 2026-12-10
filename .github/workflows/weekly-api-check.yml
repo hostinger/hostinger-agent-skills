@@ -7,7 +7,7 @@ on:
 
 jobs:
   check-updates:
-    runs-on: ubuntu-latest
+    runs-on: fireactions-c2-m4
     permissions:
       contents: write
       pull-requests: write
