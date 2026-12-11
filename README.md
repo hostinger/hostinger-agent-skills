@@ -13,7 +13,7 @@ Hostinger Agent Skills equips Claude Code (and Codex) with deep expertise across
 
 ### Why not just use an MCP?
 
-Hostinger offers an [official MCP server](https://github.com/hostinger/api-mcp-server), which is great for live API calls. Hostinger Agent Skills complements it by providing a curated, LLM-optimized knowledge base with real-world patterns, best practices, and troubleshooting guides — without streaming large API docs or schemas. Because the skills are local and pre-compressed, they are far more token efficient and keep the context window small and predictable.
+Hostinger offers an [official MCP server](https://github.com/hostinger/mcp), which is great for live API calls. Hostinger Agent Skills complements it by providing a curated, LLM-optimized knowledge base with real-world patterns, best practices, and troubleshooting guides — without streaming large API docs or schemas. Because the skills are local and pre-compressed, they are far more token efficient and keep the context window small and predictable.
 
 ## Installation
 
