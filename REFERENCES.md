@@ -18,7 +18,7 @@
 | CLI Tool | https://github.com/hostinger/api-cli |
 | Terraform Provider | https://github.com/hostinger/terraform-provider-hostinger |
 | Ansible Collection | https://github.com/hostinger/ansible-collection-hostinger |
-| MCP Server | https://github.com/hostinger/api-mcp-server |
+| MCP Server | https://github.com/hostinger/mcp |
 | n8n Node | https://github.com/hostinger/api-n8n-node |
 | WHMCS Module | https://github.com/hostinger/api-whmcs-plugin |
 | Postman Collection | https://www.postman.com/hostinger-api |

@@ -470,4 +470,4 @@ The following deep-dive guides are available in this skill directory:
 - [CLI Tool](https://github.com/hostinger/api-cli)
 - [Terraform Provider](https://github.com/hostinger/terraform-provider-hostinger)
 - [Ansible Collection](https://github.com/hostinger/ansible-collection-hostinger)
-- [MCP Server](https://github.com/hostinger/api-mcp-server)
+- [MCP Server](https://github.com/hostinger/mcp)
