@@ -1,7 +1,7 @@
 ---
 name: hosting
 description: Hostinger Hosting API for website management, order listing, datacenter selection, domain verification, free subdomains, databases, subdomains, parked domains, Node.js applications, and WordPress installs. Use when creating websites, listing hosting orders, choosing datacenters, verifying domain ownership, managing MySQL databases, adding subdomains or parked domains, deploying Node.js apps, or installing WordPress.
-last_updated: "2026-06-12"
+last_updated: "2026-12-23"
 doc_source: https://developers.hostinger.com
 ---
 
@@ -57,7 +57,7 @@ Both are managed under a specific website: `/api/hosting/v1/accounts/{username}/
 
 ### Node.js Applications
 
-Websites on Node.js-capable plans run a build pipeline. The recommended flow uploads a project archive, auto-detects build settings from its `package.json`, and starts a build in one step. Each build has a `uuid` and a state (`pending`, `running`, `completed`, `failed`); poll the build's logs (using `from_line`) to stream output while it runs.
+Websites on Node.js-capable plans run a build pipeline. Deploy by uploading a project archive, detecting build settings from its `package.json`, and starting a build from the archive. Each build has a `uuid` and a state (`pending`, `running`, `completed`, `failed`); poll the build's logs (using `from_line`) to stream output while it runs.
 
 ### WordPress
 
@@ -309,20 +309,47 @@ curl -X DELETE "https://developers.hostinger.com/api/hosting/v1/accounts/u123456
 
 ### Deploy a Node.js Application
 
-```bash
-# Create and start a build from a project archive (settings auto-detected from package.json)
-curl -X POST "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds/from-archive" \
-  -H "Authorization: Bearer $HOSTINGER_API_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "archive": "uploads/my-app.zip",
-    "node_version": 20,
-    "app_type": "ssr",
-    "build_script": "build",
-    "entry_file": "server.js",
-    "package_manager": "npm"
-  }'
+A deploy replaces the website's current contents: confirm with the user before step 1. Zip the project without `node_modules`, `.git` and `.env` or other secret files (they would land in the public web root; set secrets as environment variables instead), with `package.json` at the top of the archive. Upload it under a unique name, so it cannot replace a file of the same name.
 
+```bash
+ARCHIVE="deploy-$(date +%s).zip"
+
+# 1. Upload the archive: get credentials, then a TUS upload into the document root
+CREDS=$(curl -s -X POST "https://developers.hostinger.com/api/hosting/v1/files/upload-urls" \
+  -H "Authorization: Bearer $HOSTINGER_API_TOKEN" -H "Content-Type: application/json" \
+  -d '{ "username": "u123456789", "domain": "example.com" }')
+URL=$(jq -r .url <<<"$CREDS"); URL=${URL%/}
+AUTH_KEY=$(jq -r .auth_key <<<"$CREDS"); REST_AUTH_KEY=$(jq -r .rest_auth_key <<<"$CREDS")
+curl -X POST "$URL/$ARCHIVE?override=true" -H "X-Auth: $AUTH_KEY" -H "X-Auth-Rest: $REST_AUTH_KEY" \
+  -H "Tus-Resumable: 1.0.0" -H "Upload-Offset: 0" -H "Upload-Length: $(wc -c < my-app.zip | tr -d " ")"   # expect 201
+curl -X PATCH "$URL/$ARCHIVE?override=true" -H "X-Auth: $AUTH_KEY" -H "X-Auth-Rest: $REST_AUTH_KEY" \
+  -H "Tus-Resumable: 1.0.0" -H "Upload-Offset: 0" -H "Content-Type: application/offset+octet-stream" \
+  --data-binary @my-app.zip   # expect 204, Upload-Offset = file size
+
+# 2. Detect build settings from the archive's package.json
+curl "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds/settings/from-archive?archive_path=$ARCHIVE" \
+  -H "Authorization: Bearer $HOSTINGER_API_TOKEN"
+
+# 3. Start the build with the detected settings (see below)
+curl -X POST "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds" \
+  -H "Authorization: Bearer $HOSTINGER_API_TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "node_version": 20, "source_type": "archive",
+    "source_options": { "archive_path": "'"$ARCHIVE"'", "message": "Add contact form" },
+    "app_type": "express", "build_script": "build", "entry_file": "server.js", "package_manager": "npm"
+  }'
+# -> { "uuid": "3f9a...", "state": "pending", ... }
+
+# 4. Poll the build every few seconds until state is completed or failed
+curl "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds/3f9a..." \
+  -H "Authorization: Bearer $HOSTINGER_API_TOKEN"
+```
+
+Build settings are not filled in for you. In step 3 send what step 2 returned: `node_version`, `app_type`, `root_directory`, `output_directory`, `build_script`, `entry_file`, `package_manager` and `runtime`, leaving out nulls and `available_scripts`. If `app_type` is null, send `other` with an `entry_file`. When a build fails, read its `/logs`, then `/analysis`.
+
+The [Hostinger CLI](https://github.com/hostinger/api-cli) (`hostinger up`) runs these steps in one command. It also replaces the site's contents: run it with `--dry-run` first and ask the user before passing `--yes`.
+
+```bash
 # List builds (filter by state)
 curl -X GET "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds?states[]=running" \
   -H "Authorization: Bearer $HOSTINGER_API_TOKEN"
@@ -429,7 +456,11 @@ curl -X GET "https://developers.hostinger.com/api/hosting/v1/wordpress/installat
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds` | List builds (filters: `page`, `per_page`, `states`) |
-| `POST` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds/from-archive` | Create and start a build from an archive |
+| `POST` | `/api/hosting/v1/files/upload-urls` | Get TUS upload credentials for a website |
+| `GET` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds/settings/from-archive` | Detect build settings from an uploaded archive (`archive_path`) |
+| `POST` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds` | Start a build from an uploaded archive (`source_type: archive`) |
+| `GET` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds/{uuid}` | Get build details and state |
+| `GET` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds/{uuid}/analysis` | Explain why a failed build failed (failed builds only; call it once per build) |
 | `GET` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds/{uuid}/logs` | Get build logs (poll with `from_line`) |
 
 ### WordPress
@@ -470,7 +501,9 @@ curl -X GET "https://developers.hostinger.com/api/hosting/v1/wordpress/installat
 - Subdomain DNS must point to Hostinger for the host to resolve
 
 ### Node.js
-- Prefer the `from-archive` endpoint — it auto-detects build settings from `package.json` in one step
+- Deploy in four steps: upload the archive, detect settings with `settings/from-archive`, start the build with `source_type: archive` and the detected settings (they are not filled in for you), then poll the build until it completes or fails
+- Always send `source_options.message` describing the change; it is shown in the deployment history
+- Starting a build replaces the website's current contents — confirm with the user first
 - Poll the logs endpoint with `from_line` (the previous `lines` count) to stream only new output while the build state is `running`
 
 ### WordPress
@@ -504,8 +537,9 @@ curl -X GET "https://developers.hostinger.com/api/hosting/v1/wordpress/installat
 - Confirm the `username` in the path matches the account that owns the database
 
 ### Node.js Build Fails
-- Check the build logs: `GET .../nodejs/builds/{uuid}/logs`
-- Verify `package.json` exists in the archive and `build_script`/`entry_file` are correct
+- Read `GET .../nodejs/builds/{uuid}/logs` and `GET .../nodejs/builds/{uuid}/analysis`
+- `files/upload-urls` answers 409 with `Retry-After` while a new website is still being set up: wait and retry
+- Verify `package.json` is in the archive (or set `root_directory`) and `build_script`/`entry_file` are correct
 - Ensure `node_version` matches what your app requires
 
 ### WordPress Install Not Completing
