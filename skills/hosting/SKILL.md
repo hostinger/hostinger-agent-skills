@@ -57,7 +57,7 @@ Both are managed under a specific website: `/api/hosting/v1/accounts/{username}/
 
 ### Node.js Applications
 
-Websites on Node.js-capable plans run a build pipeline. Deploy with the Hostinger CLI (`hostinger up`), which uploads the project, detects build settings from its `package.json` and starts the build. Each build has a `uuid` and a state (`pending`, `running`, `completed`, `failed`); poll the build's logs (using `from_line`) to stream output while it runs.
+Websites on Node.js-capable plans run a build pipeline. Deploy with the Hostinger CLI (`hostinger up`), which uploads the project (or builds a pushed Git branch), detects build settings from its `package.json`, starts the build and waits for it. Each build has a `uuid` and a state (`pending`, `running`, `completed`, `failed`); poll the build's logs (using `from_line`) to stream output while it runs.
 
 ### WordPress
 
@@ -309,16 +309,57 @@ curl -X DELETE "https://developers.hostinger.com/api/hosting/v1/accounts/u123456
 
 ### Deploy a Node.js Application
 
-Use the [Hostinger CLI](https://github.com/hostinger/api-cli). It detects the app, uploads it, starts the build and waits for it:
+Use the [Hostinger CLI](https://github.com/hostinger/api-cli). It uploads the app, detects build settings, starts the build and waits for it. It reads `HOSTINGER_API_TOKEN`.
 
 ```bash
-curl -fsSL https://github.com/hostinger/api-cli/releases/latest/download/install.sh | sh
-hostinger up ./my-app --domain example.com --format json   # --dry-run shows the plan first
+# Is it installed? If not, ask the user, then install it with one of:
+#   brew install hostinger/tap/hostinger
+#   curl -fsSL https://github.com/hostinger/api-cli/releases/latest/download/install.sh | sh   # installs to ~/.local/bin
+command -v hostinger
+
+# 1. Preview: which website, type and files, and whether it replaces existing content
+hostinger up ./my-app --domain example.com --type nodejs --dry-run --format json
+
+# 2. If the plan shows "overwritesContent": true, ask the user first. Then deploy:
+hostinger up ./my-app --domain example.com --type nodejs --yes -m "Add contact form" --format json
 ```
 
-Deploy a pushed branch instead (needs GitHub or GitLab connected in hPanel): `hostinger up --source git --domain example.com`.
+- Without a terminal the CLI asks nothing: a website that already has content needs `--yes`, so get the user's OK before passing it.
+- If detection fails, pass `--app-type` and `--entry-file`; `--build-script`, `--node-version` and `--package-manager` override the detected settings.
+- The CLI saves the website link in `.hostinger/site.json` in the project (and adds `.hostinger/` to `.gitignore` in a Git checkout).
+- `--source git` deploys the pushed branch (`origin/<branch>`; unpushed commits are not deployed) through a GitHub or GitLab account connected in hPanel, and turns on auto-deploy for later pushes. Ask the user before using it.
 
-Without the CLI, the API flow is: upload the archive (`POST /api/hosting/v1/files/upload-urls`, then a TUS upload), detect settings (`GET .../nodejs/builds/settings/from-archive?archive_path=`), then `POST .../nodejs/builds` with `source_type: archive`.
+Without the CLI, call the API directly:
+
+```bash
+# 1. Upload the archive: get credentials, then a TUS upload into the document root
+curl -X POST "https://developers.hostinger.com/api/hosting/v1/files/upload-urls" \
+  -H "Authorization: Bearer $HOSTINGER_API_TOKEN" -H "Content-Type: application/json" \
+  -d '{ "username": "u123456789", "domain": "example.com" }'
+# -> { "url": "...", "auth_key": "...", "rest_auth_key": "..." }
+curl -X POST "$URL/my-app.zip?override=true" -H "X-Auth: $AUTH_KEY" -H "X-Auth-Rest: $REST_AUTH_KEY" \
+  -H "Tus-Resumable: 1.0.0" -H "Upload-Length: $(wc -c < my-app.zip | tr -d " ")"
+curl -X PATCH "$URL/my-app.zip?override=true" -H "X-Auth: $AUTH_KEY" -H "X-Auth-Rest: $REST_AUTH_KEY" \
+  -H "Tus-Resumable: 1.0.0" -H "Upload-Offset: 0" -H "Content-Type: application/offset+octet-stream" \
+  --data-binary @my-app.zip
+
+# 2. Detect build settings from the archive's package.json
+curl "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds/settings/from-archive?archive_path=my-app.zip" \
+  -H "Authorization: Bearer $HOSTINGER_API_TOKEN"
+
+# 3. Start the build. Settings are not filled in for you: send the detected ones on every build.
+curl -X POST "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds" \
+  -H "Authorization: Bearer $HOSTINGER_API_TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "node_version": 20, "source_type": "archive",
+    "source_options": { "archive_path": "my-app.zip", "message": "Add contact form" },
+    "app_type": "express", "build_script": "build", "entry_file": "server.js", "package_manager": "npm"
+  }'
+
+# 4. Poll the build until its state is completed or failed
+curl "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds/3f9a..." \
+  -H "Authorization: Bearer $HOSTINGER_API_TOKEN"
+```
 
 ```bash
 # List builds (filter by state)
@@ -429,7 +470,9 @@ curl -X GET "https://developers.hostinger.com/api/hosting/v1/wordpress/installat
 | `GET` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds` | List builds (filters: `page`, `per_page`, `states`) |
 | `POST` | `/api/hosting/v1/files/upload-urls` | Get TUS upload credentials for a website |
 | `GET` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds/settings/from-archive` | Detect build settings from an uploaded archive (`archive_path`) |
-| `POST` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds` | Start a build from an uploaded archive (`source_type: archive`) |
+| `POST` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds` | Start a build from an uploaded archive (`source_type: archive`) or a Git branch (`source_type: git`) |
+| `GET` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds/{uuid}` | Get build details and state |
+| `GET` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds/{uuid}/analysis` | Explain why a failed build failed |
 | `GET` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds/{uuid}/logs` | Get build logs (poll with `from_line`) |
 
 ### WordPress
@@ -471,6 +514,8 @@ curl -X GET "https://developers.hostinger.com/api/hosting/v1/wordpress/installat
 
 ### Node.js
 - Deploy with `hostinger up`; use the API endpoints only when the CLI can't run
+- Pass `--type nodejs` for Node.js apps: without it, a project whose `package.json` has no `build` or `start` script is deployed as static files, publishing its source
+- Always describe the change in `-m` (CLI) or `source_options.message` (API); it is shown in the deployment history
 - Starting a build replaces the website's current contents — confirm with the user first
 - Poll the logs endpoint with `from_line` (the previous `lines` count) to stream only new output while the build state is `running`
 
@@ -505,9 +550,10 @@ curl -X GET "https://developers.hostinger.com/api/hosting/v1/wordpress/installat
 - Confirm the `username` in the path matches the account that owns the database
 
 ### Node.js Build Fails
-- Check the build logs: `GET .../nodejs/builds/{uuid}/logs`
-- Verify `package.json` exists in the archive and `build_script`/`entry_file` are correct
-- Ensure `node_version` matches what your app requires
+- With the CLI, the JSON `error` already carries the build logs and the failure analysis
+- Otherwise read `GET .../nodejs/builds/{uuid}/logs` and `GET .../nodejs/builds/{uuid}/analysis`
+- Verify `package.json` is at the top of the archive and `build_script`/`entry_file` are correct (`--build-script`, `--entry-file` in the CLI)
+- Ensure `node_version` matches what your app requires (`--node-version` in the CLI)
 
 ### WordPress Install Not Completing
 - Confirm the website exists first (`GET /websites`) — installs fail if the site is missing
