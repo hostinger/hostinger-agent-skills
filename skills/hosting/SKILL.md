@@ -57,7 +57,7 @@ Both are managed under a specific website: `/api/hosting/v1/accounts/{username}/
 
 ### Node.js Applications
 
-Websites on Node.js-capable plans run a build pipeline. Deploy with the Hostinger CLI (`hostinger up`), which uploads the project (or builds a pushed Git branch), detects build settings from its `package.json`, starts the build and waits for it. Each build has a `uuid` and a state (`pending`, `running`, `completed`, `failed`); poll the build's logs (using `from_line`) to stream output while it runs.
+Websites on Node.js-capable plans run a build pipeline. Deploy by uploading a project archive, detecting build settings from its `package.json`, and starting a build from the archive (or from a Git branch through a connected Git installation). Each build has a `uuid` and a state (`pending`, `running`, `completed`, `failed`); poll the build's logs (using `from_line`) to stream output while it runs.
 
 ### WordPress
 
@@ -309,27 +309,7 @@ curl -X DELETE "https://developers.hostinger.com/api/hosting/v1/accounts/u123456
 
 ### Deploy a Node.js Application
 
-Use the [Hostinger CLI](https://github.com/hostinger/api-cli). It uploads the app, detects build settings, starts the build and waits for it. It reads `HOSTINGER_API_TOKEN`.
-
-```bash
-# Is it installed? If not, ask the user, then install it with one of:
-#   brew install hostinger/tap/hostinger
-#   curl -fsSL https://github.com/hostinger/api-cli/releases/latest/download/install.sh | sh   # installs to ~/.local/bin
-command -v hostinger
-
-# 1. Preview: which website, type and files, and whether it replaces existing content
-hostinger up ./my-app --domain example.com --type nodejs --dry-run --format json
-
-# 2. If the plan shows "overwritesContent": true, ask the user first. Then deploy:
-hostinger up ./my-app --domain example.com --type nodejs --yes -m "Add contact form" --format json
-```
-
-- Without a terminal the CLI asks nothing: a website that already has content needs `--yes`, so get the user's OK before passing it.
-- If detection fails, pass `--app-type` and `--entry-file`; `--build-script`, `--node-version` and `--package-manager` override the detected settings.
-- The CLI saves the website link in `.hostinger/site.json` in the project (and adds `.hostinger/` to `.gitignore` in a Git checkout).
-- `--source git` deploys the pushed branch (`origin/<branch>`; unpushed commits are not deployed) through a GitHub or GitLab account connected in hPanel, and turns on auto-deploy for later pushes. Ask the user before using it.
-
-Without the CLI, call the API directly:
+Upload the archive, detect its build settings, start the build, then poll it. Starting a build replaces the website's current contents: confirm with the user first.
 
 ```bash
 # 1. Upload the archive: get credentials, then a TUS upload into the document root
@@ -360,6 +340,8 @@ curl -X POST "https://developers.hostinger.com/api/hosting/v1/accounts/u12345678
 curl "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds/3f9a..." \
   -H "Authorization: Bearer $HOSTINGER_API_TOKEN"
 ```
+
+The [Hostinger CLI](https://github.com/hostinger/api-cli) (`hostinger up`) runs these steps in one command; see its README.
 
 ```bash
 # List builds (filter by state)
@@ -513,9 +495,8 @@ curl -X GET "https://developers.hostinger.com/api/hosting/v1/wordpress/installat
 - Subdomain DNS must point to Hostinger for the host to resolve
 
 ### Node.js
-- Deploy with `hostinger up`; use the API endpoints only when the CLI can't run
-- Pass `--type nodejs` for Node.js apps: without it, a project whose `package.json` has no `build` or `start` script is deployed as static files, publishing its source
-- Always describe the change in `-m` (CLI) or `source_options.message` (API); it is shown in the deployment history
+- Deploy in three steps: upload the archive, detect settings with `settings/from-archive`, then start the build with `source_type: archive`, sending the detected settings (they are not filled in for you)
+- Always send `source_options.message` describing the change; it is shown in the deployment history
 - Starting a build replaces the website's current contents — confirm with the user first
 - Poll the logs endpoint with `from_line` (the previous `lines` count) to stream only new output while the build state is `running`
 
@@ -550,10 +531,9 @@ curl -X GET "https://developers.hostinger.com/api/hosting/v1/wordpress/installat
 - Confirm the `username` in the path matches the account that owns the database
 
 ### Node.js Build Fails
-- With the CLI, the JSON `error` already carries the build logs and the failure analysis
-- Otherwise read `GET .../nodejs/builds/{uuid}/logs` and `GET .../nodejs/builds/{uuid}/analysis`
-- Verify `package.json` is at the top of the archive and `build_script`/`entry_file` are correct (`--build-script`, `--entry-file` in the CLI)
-- Ensure `node_version` matches what your app requires (`--node-version` in the CLI)
+- Read `GET .../nodejs/builds/{uuid}/logs` and `GET .../nodejs/builds/{uuid}/analysis`
+- Verify `package.json` is in the archive (or set `root_directory`) and `build_script`/`entry_file` are correct
+- Ensure `node_version` matches what your app requires
 
 ### WordPress Install Not Completing
 - Confirm the website exists first (`GET /websites`) — installs fail if the site is missing
