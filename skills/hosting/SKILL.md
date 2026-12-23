@@ -1,7 +1,7 @@
 ---
 name: hosting
 description: Hostinger Hosting API for website management, order listing, datacenter selection, domain verification, free subdomains, databases, subdomains, parked domains, Node.js applications, and WordPress installs. Use when creating websites, listing hosting orders, choosing datacenters, verifying domain ownership, managing MySQL databases, adding subdomains or parked domains, deploying Node.js apps, or installing WordPress.
-last_updated: "2026-06-12"
+last_updated: "2026-12-23"
 doc_source: https://developers.hostinger.com
 ---
 
