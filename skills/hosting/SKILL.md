@@ -310,13 +310,36 @@ curl -X DELETE "https://developers.hostinger.com/api/hosting/v1/accounts/u123456
 ### Deploy a Node.js Application
 
 ```bash
-# Create and start a build from a project archive (settings auto-detected from package.json)
-curl -X POST "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds/from-archive" \
+# 1. Get upload credentials for the website (valid for one upload session)
+curl -X POST "https://developers.hostinger.com/api/hosting/v1/files/upload-urls" \
+  -H "Authorization: Bearer $HOSTINGER_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "username": "u123456789", "domain": "example.com" }'
+# -> { "url": "...", "auth_key": "...", "rest_auth_key": "..." }
+
+# 2. Upload the archive with TUS 1.0.0 (create, then send the bytes)
+SIZE=$(stat -c%s my-app.zip)   # stat -f%z on macOS
+curl -X POST "$URL/my-app.zip?override=true" \
+  -H "X-Auth: $AUTH_KEY" -H "X-Auth-Rest: $REST_AUTH_KEY" \
+  -H "Tus-Resumable: 1.0.0" -H "Upload-Length: $SIZE" -H "Upload-Offset: 0"
+curl -X PATCH "$URL/my-app.zip?override=true" \
+  -H "X-Auth: $AUTH_KEY" -H "X-Auth-Rest: $REST_AUTH_KEY" \
+  -H "Tus-Resumable: 1.0.0" -H "Upload-Offset: 0" \
+  -H "Content-Type: application/offset+octet-stream" \
+  --data-binary @my-app.zip
+
+# 3. Detect build settings from package.json inside the uploaded archive
+curl -X GET "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds/settings/from-archive?archive_path=my-app.zip" \
+  -H "Authorization: Bearer $HOSTINGER_API_TOKEN"
+
+# 4. Start the build with the detected (or overridden) settings
+curl -X POST "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds" \
   -H "Authorization: Bearer $HOSTINGER_API_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "archive": "uploads/my-app.zip",
     "node_version": 20,
+    "source_type": "archive",
+    "source_options": { "archive_path": "my-app.zip", "message": "Initial deploy" },
     "app_type": "ssr",
     "build_script": "build",
     "entry_file": "server.js",
@@ -429,7 +452,9 @@ curl -X GET "https://developers.hostinger.com/api/hosting/v1/wordpress/installat
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds` | List builds (filters: `page`, `per_page`, `states`) |
-| `POST` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds/from-archive` | Create and start a build from an archive |
+| `POST` | `/api/hosting/v1/files/upload-urls` | Get TUS upload credentials for a website |
+| `GET` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds/settings/from-archive` | Detect build settings from an uploaded archive (`archive_path`) |
+| `POST` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds` | Start a build from an uploaded archive (`source_type: archive`) |
 | `GET` | `/api/hosting/v1/accounts/{username}/websites/{domain}/nodejs/builds/{uuid}/logs` | Get build logs (poll with `from_line`) |
 
 ### WordPress
@@ -470,7 +495,8 @@ curl -X GET "https://developers.hostinger.com/api/hosting/v1/wordpress/installat
 - Subdomain DNS must point to Hostinger for the host to resolve
 
 ### Node.js
-- Prefer the `from-archive` endpoint — it auto-detects build settings from `package.json` in one step
+- Deploy in three steps: upload the archive with the upload URL, detect settings with `settings/from-archive`, then start the build with `source_type: archive`
+- Starting a build replaces the website's current contents — confirm with the user first
 - Poll the logs endpoint with `from_line` (the previous `lines` count) to stream only new output while the build state is `running`
 
 ### WordPress
