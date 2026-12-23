@@ -57,7 +57,7 @@ Both are managed under a specific website: `/api/hosting/v1/accounts/{username}/
 
 ### Node.js Applications
 
-Websites on Node.js-capable plans run a build pipeline. The recommended flow uploads a project archive, auto-detects build settings from its `package.json`, and starts a build in one step. Each build has a `uuid` and a state (`pending`, `running`, `completed`, `failed`); poll the build's logs (using `from_line`) to stream output while it runs.
+Websites on Node.js-capable plans run a build pipeline. Deploy with the Hostinger CLI (`hostinger up`), which uploads the project, detects build settings from its `package.json` and starts the build. Each build has a `uuid` and a state (`pending`, `running`, `completed`, `failed`); poll the build's logs (using `from_line`) to stream output while it runs.
 
 ### WordPress
 
@@ -309,43 +309,18 @@ curl -X DELETE "https://developers.hostinger.com/api/hosting/v1/accounts/u123456
 
 ### Deploy a Node.js Application
 
+Use the [Hostinger CLI](https://github.com/hostinger/api-cli). It detects the app, uploads it, starts the build and waits for it:
+
 ```bash
-# 1. Get upload credentials for the website (valid for one upload session)
-curl -X POST "https://developers.hostinger.com/api/hosting/v1/files/upload-urls" \
-  -H "Authorization: Bearer $HOSTINGER_API_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{ "username": "u123456789", "domain": "example.com" }'
-# -> { "url": "...", "auth_key": "...", "rest_auth_key": "..." }
+curl -fsSL https://github.com/hostinger/api-cli/releases/latest/download/install.sh | sh
+hostinger up ./my-app --domain example.com --format json   # --dry-run shows the plan first
+```
 
-# 2. Upload the archive with TUS 1.0.0 (create, then send the bytes)
-SIZE=$(stat -c%s my-app.zip)   # stat -f%z on macOS
-curl -X POST "$URL/my-app.zip?override=true" \
-  -H "X-Auth: $AUTH_KEY" -H "X-Auth-Rest: $REST_AUTH_KEY" \
-  -H "Tus-Resumable: 1.0.0" -H "Upload-Length: $SIZE" -H "Upload-Offset: 0"
-curl -X PATCH "$URL/my-app.zip?override=true" \
-  -H "X-Auth: $AUTH_KEY" -H "X-Auth-Rest: $REST_AUTH_KEY" \
-  -H "Tus-Resumable: 1.0.0" -H "Upload-Offset: 0" \
-  -H "Content-Type: application/offset+octet-stream" \
-  --data-binary @my-app.zip
+Deploy a pushed branch instead (needs GitHub or GitLab connected in hPanel): `hostinger up --source git --domain example.com`.
 
-# 3. Detect build settings from package.json inside the uploaded archive
-curl -X GET "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds/settings/from-archive?archive_path=my-app.zip" \
-  -H "Authorization: Bearer $HOSTINGER_API_TOKEN"
+Without the CLI, the API flow is: upload the archive (`POST /api/hosting/v1/files/upload-urls`, then a TUS upload), detect settings (`GET .../nodejs/builds/settings/from-archive?archive_path=`), then `POST .../nodejs/builds` with `source_type: archive`.
 
-# 4. Start the build with the detected (or overridden) settings
-curl -X POST "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds" \
-  -H "Authorization: Bearer $HOSTINGER_API_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "node_version": 20,
-    "source_type": "archive",
-    "source_options": { "archive_path": "my-app.zip", "message": "Initial deploy" },
-    "app_type": "ssr",
-    "build_script": "build",
-    "entry_file": "server.js",
-    "package_manager": "npm"
-  }'
-
+```bash
 # List builds (filter by state)
 curl -X GET "https://developers.hostinger.com/api/hosting/v1/accounts/u123456789/websites/example.com/nodejs/builds?states[]=running" \
   -H "Authorization: Bearer $HOSTINGER_API_TOKEN"
@@ -495,7 +470,7 @@ curl -X GET "https://developers.hostinger.com/api/hosting/v1/wordpress/installat
 - Subdomain DNS must point to Hostinger for the host to resolve
 
 ### Node.js
-- Deploy in three steps: upload the archive with the upload URL, detect settings with `settings/from-archive`, then start the build with `source_type: archive`
+- Deploy with `hostinger up`; use the API endpoints only when the CLI can't run
 - Starting a build replaces the website's current contents — confirm with the user first
 - Poll the logs endpoint with `from_line` (the previous `lines` count) to stream only new output while the build state is `running`
 
